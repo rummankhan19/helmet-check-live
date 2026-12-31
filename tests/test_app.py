@@ -4,6 +4,7 @@ Run from the helmet-check-live folder: python -m unittest discover tests
 """
 
 import io
+import sqlite3
 import sys
 import tempfile
 import unittest
@@ -56,8 +57,11 @@ class AppTest(unittest.TestCase):
         self.assertEqual([r["gate"] for r in replies], [CHECKING] * 3 + [ALLOWED] * 2)
         self.assertEqual(self.frame(session, "black").json["gate"], "empty")
 
+        # Taking the helmet off again is a new reading, and both are kept.
+        for _ in range(4):
+            self.frame(session, "red")
         self.assertEqual(self.client.get("/log").text.count("<article"), 1)
-        self.assertEqual(self.client.get("/log.csv").text.count("Worker 1"), 2)
+        self.assertEqual(self.client.get("/log.csv").text.count("Worker "), 2)
         images = Path(self.folder.name, "images")
         self.assertEqual(len(list(images.iterdir())), 2)
 
@@ -69,6 +73,57 @@ class AppTest(unittest.TestCase):
         self.assertIn("allowed", log)
         self.assertNotIn("blocked", log)
         self.assertEqual(len(list(images.iterdir())), 1)
+
+    def test_numbers_continue_after_a_restart_but_not_the_next_day(self):
+        def new_worker():
+            session = self.client.post("/live/start", headers={"Origin": "http://localhost"}).json["session"]
+            return [self.frame(session, "green").json for _ in range(4)][-1]["saved"][0]["worker"]
+
+        self.assertEqual([new_worker() for _ in range(11)],
+                         [f"Worker {n}" for n in range(1, 12)])
+        db = sqlite3.connect(Path(self.folder.name, "checks.db"))
+        with db:
+            db.execute("UPDATE checks SET checked_at = '2020-01-01 08:00:00'")
+        db.close()
+        self.assertEqual(new_worker(), "Worker 1")
+
+    def test_helmet_on_replaces_only_that_workers_earlier_reading(self):
+        def start():
+            return self.client.post("/live/start", headers={"Origin": "http://localhost"}).json["session"]
+
+        images = Path(self.folder.name, "images")
+        other, session = start(), start()
+        for _ in range(4):
+            self.frame(other, "red")
+            stopped = self.frame(session, "red").json
+        old = stopped["saved"][0]["image"]
+        self.assertEqual(stopped["removed"], [])
+        self.assertTrue((images / old).exists())
+
+        replies = [self.frame(session, "green").json for _ in range(4)]
+        self.assertEqual([r["removed"] for r in replies], [[], [], [], [old]])
+        self.assertFalse((images / old).exists())
+        self.assertEqual(self.client.get("/log").text.count("<article"), 1)
+        self.assertEqual(len(list(images.iterdir())), 2)
+
+    def test_clearing_restarts_the_count(self):
+        def start():
+            return self.client.post("/live/start", headers={"Origin": "http://localhost"}).json["session"]
+
+        def saved(session, colour):
+            return [self.frame(session, colour).json for _ in range(4)][-1]["saved"][0]["worker"]
+
+        self.assertEqual(saved(start(), "red"), "Worker 1")
+        self.assertEqual(saved(start(), "green"), "Worker 2")
+        still_open = start()
+        self.assertEqual(saved(still_open, "red"), "Worker 3")
+        self.client.post("/log/clear", headers={"Origin": "http://localhost"})
+
+        # A camera left open and a camera started later both follow the new count,
+        # although the allowed worker's record is kept.
+        self.assertEqual(saved(still_open, "red"), "Worker 1")
+        self.assertEqual(saved(start(), "red"), "Worker 2")
+        self.assertIn("allowed", self.client.get("/log.csv").text)
 
     def test_live_camera_refuses_bad_requests(self):
         self.assertEqual(self.client.post("/live/start").status_code, 403)

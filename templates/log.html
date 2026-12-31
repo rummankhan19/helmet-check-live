@@ -22,7 +22,7 @@
   <a class="again" href="/">Back to live camera</a>
   {% if rows %}
   <form action="/log/clear" method="post"
-        onsubmit="return confirm('Permanently delete all stopped and supervisor-check records and their pictures? They will also be removed from the CSV log. This cannot be undone.')">
+        onsubmit="return confirm('Permanently delete all stopped and supervisor-check records and their pictures? They will also be removed from the CSV log, and worker numbers will start again at 1. This cannot be undone.')">
     <button>Clear stopped workers</button>
   </form>
   {% endif %}

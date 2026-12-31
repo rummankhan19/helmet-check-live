@@ -113,6 +113,7 @@ flowchart LR
 - A person is the same worker when their box, or head box, overlaps enough with the last picture (intersection over union of at least 0.2). This compares position only, not faces.
 - Missing one check clears their results, so they are checked again. Missing two removes them, whatever their status, and they get a new number if they return.
 - Each new decision is saved once, not every picture.
+- When a worker becomes allowed, their earlier "not allowed" and "supervisor check" records and pictures from that session are deleted. If they take the helmet off again, that is saved as a new record.
 
 The entrance shows one answer for everyone in view, using the first rule that matches:
 
@@ -130,7 +131,7 @@ The entrance shows one answer for everyone in view, using the first rule that ma
 | POST | `/live/start` | Load the models and start a session |
 | POST | `/live/<session>/frame` | Check one picture |
 | GET | `/log` | Stopped workers, newest 200 |
-| POST | `/log/clear` | Delete the stopped and supervisor-check records and pictures |
+| POST | `/log/clear` | Delete the stopped and supervisor-check records and pictures, restart the worker count |
 | GET | `/log.csv` | Download the full log |
 | GET | `/images/<name>` | Show a saved picture |
 
@@ -142,11 +143,12 @@ Example answer for one picture. Box values are fractions of the picture's width 
   "people": [
     {"number": 1, "status": "blocked", "score": 0.05, "box": [0.40, 0.05, 0.48, 0.30]}
   ],
-  "saved": []
+  "saved": [],
+  "removed": []
 }
 ```
 
-`saved` holds a record only on the picture where a new decision is reached.
+`saved` holds a record only on the picture where a new decision is reached. `removed` lists the pictures that the new decision replaced.
 
 ## 8. Stored data
 
@@ -157,7 +159,7 @@ Table `checks` in `data/checks.db`:
 | `id` | Record number |
 | `session` | Which camera session it came from |
 | `checked_at` | Date and time |
-| `worker` | "Worker 1", "Worker 2" and so on, within that session |
+| `worker` | "Worker 1", "Worker 2" and so on, counted through the day or until the log is cleared |
 | `decision` | `allowed`, `blocked` or `check` |
 | `helmet_score` | 0 to 1, empty if no head was found |
 | `reason` | The explanation |
@@ -186,7 +188,7 @@ No video is saved. Trackers are kept in memory, so restarting the app ends the c
 ## 11. Limits
 
 - The models make mistakes. A supervisor should have the final say. The live version has not had a proper accuracy test.
-- If one person takes another's place without a gap, both can share a number, and the second may not get their own record.
+- If one person takes another's place without a gap, both can share a number, and the second may not get their own record. If the second person has a helmet, the first person's "not allowed" record is deleted.
 - It is built for one camera on the same computer.
 
 ## 12. Growing it for a real site (not built)

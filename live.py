@@ -20,10 +20,16 @@ def _same_person(old, new):
 
 
 class LiveSession:
-    def __init__(self):
+    def __init__(self, last_number=0):
         self.lock = threading.Lock()
         self._tracks = []
-        self._count = 0
+        self._count = last_number
+
+    def restart_count(self):
+        """Forget everyone, so the next person seen is Worker 1."""
+        with self.lock:
+            self._tracks = []
+            self._count = 0
 
     def update(self, results):
         """

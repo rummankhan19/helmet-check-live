@@ -71,6 +71,8 @@ def create_app(detector=None, data_dir=None):
             db.close()
 
     query(f"CREATE TABLE IF NOT EXISTS checks (id INTEGER PRIMARY KEY, {', '.join(COLUMNS)})")
+    # Where the worker count last restarted: only later records are counted.
+    query("CREATE TABLE IF NOT EXISTS count_restarts (after_id INTEGER)")
 
     def load_detector():
         if state["detector"] is None:
@@ -95,8 +97,14 @@ def create_app(detector=None, data_dir=None):
             return jsonify(error=str(error)), 503
         while len(sessions) >= 5:
             sessions.pop(next(iter(sessions)), None)
+        # Carry on from today's highest saved number, so stopping and starting
+        # the camera does not make the next person "Worker 1" again.
+        last = query("SELECT MAX(CAST(SUBSTR(worker, 8) AS INTEGER)) AS number "
+                     "FROM checks WHERE checked_at LIKE ? AND id > "
+                     "(SELECT COALESCE(MAX(after_id), 0) FROM count_restarts)",
+                     (f"{datetime.now():%Y-%m-%d} %",))[0]["number"]
         name = uuid.uuid4().hex
-        sessions[name] = LiveSession()
+        sessions[name] = LiveSession(last or 0)
         return jsonify(session=name)
 
     @app.post("/live/<name>/frame")
@@ -119,7 +127,7 @@ def create_app(detector=None, data_dir=None):
             return box and [box[0] / frame.width, box[1] / frame.height,
                             box[2] / frame.width, box[3] / frame.height]
 
-        saved = []
+        saved, removed = [], []
         for person in people:
             if not person["is_new"]:
                 continue
@@ -133,7 +141,14 @@ def create_app(detector=None, data_dir=None):
             query(f"INSERT INTO checks ({', '.join(COLUMNS)}) "
                   f"VALUES ({', '.join('?' * len(COLUMNS))})", [row[c] for c in COLUMNS])
             saved.append(row)
-        return jsonify(gate=gate_status(people), saved=saved, people=[
+            if person["decision"] == ALLOWED:
+                # They have put a helmet on: this replaces their earlier readings.
+                for old in query("DELETE FROM checks WHERE session = ? AND worker = ? "
+                                 "AND decision != ? RETURNING image",
+                                 (name, row["worker"], ALLOWED)):
+                    (images / old["image"]).unlink(missing_ok=True)
+                    removed.append(old["image"])
+        return jsonify(gate=gate_status(people), saved=saved, removed=removed, people=[
             {"number": p["number"], "status": p["status"], "score": p["score"],
              "box": share(p["head"] or p["box"])} for p in people])
 
@@ -146,10 +161,14 @@ def create_app(detector=None, data_dir=None):
 
     @app.post("/log/clear")
     def clear_log():
-        """Permanently delete the stopped and needs-a-check records and pictures."""
+        """Delete the stopped and needs-a-check records, and restart the worker count."""
         require_same_site()
         for row in query("DELETE FROM checks WHERE decision != ? RETURNING image", (ALLOWED,)):
             (images / row["image"]).unlink(missing_ok=True)
+        query("DELETE FROM count_restarts")
+        query("INSERT INTO count_restarts SELECT COALESCE(MAX(id), 0) FROM checks")
+        for session in list(sessions.values()):
+            session.restart_count()
         return redirect(url_for("log"))
 
     @app.get("/log.csv")

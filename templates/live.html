@@ -103,6 +103,7 @@
     const card = document.createElement("article"), img = new Image(), div = document.createElement("div"),
           title = document.createElement("b"), meta = document.createElement("span");
     card.className = row.decision;
+    card.dataset.image = row.image;
     img.src = "/images/" + row.image;
     img.alt = row.worker;
     title.textContent = LABEL[row.decision];
@@ -143,6 +144,8 @@
         const result = await post(`/live/${session}/frame`, picture);
         if (mine !== run) return;
         result.saved.forEach(addSaved);
+        // A worker who puts a helmet on no longer has their earlier "No helmet" card.
+        for (const image of result.removed) document.querySelector(`[data-image="${image}"]`)?.remove();
         draw(result.people);
         show(result.gate, TEXT[result.gate]);
         await new Promise(done => setTimeout(done, 30));
