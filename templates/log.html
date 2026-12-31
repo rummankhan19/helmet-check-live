@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block title %}Stopped workers | {% endblock %}
+{% block main %}
+<h1>Workers stopped or needing a check</h1>
+<p class="summary"><span class="blocked">{{ counts.blocked }} not allowed</span>
+  <span class="check">{{ counts.check }} need{{ "s" if counts.check == 1 }} a check</span></p>
+{% if rows %}<div class="cards">
+{% for r in rows %}
+<article class="{{ r.decision }}">
+  <h2><svg viewBox="0 0 40 40" aria-hidden="true"><use href="#{{ r.decision }}"/></svg>{{ {"blocked":"NOT ALLOWED: no helmet","check":"STOP: supervisor check needed"}[r.decision] }}</h2>
+  <img src="/images/{{ r.image }}" alt="{{ r.worker }}">
+  <div>
+    <strong>{{ r.worker }}</strong>
+    <p>{{ r.reason }}</p>
+    <p class="meta">Checked: <time>{{ r.checked_at }}</time>
+      {% if r.helmet_score is not none %}<br>Helmet score: {{ "%.2f"|format(r.helmet_score) }} (0 = no helmet, 1 = helmet){% endif %}</p>
+  </div>
+</article>
+{% endfor %}
+</div>{% else %}<p class="empty">No stopped workers on record.</p>{% endif %}
+<div class="actions">
+  <a class="again" href="/">Back to live camera</a>
+  {% if rows %}
+  <form action="/log/clear" method="post"
+        onsubmit="return confirm('Permanently delete all stopped and supervisor-check records and their pictures? They will also be removed from the CSV log. This cannot be undone.')">
+    <button>Clear stopped workers</button>
+  </form>
+  {% endif %}
+</div>
+{% endblock %}
